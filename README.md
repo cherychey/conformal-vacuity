@@ -1,3 +1,21 @@
+## Version 2.0.0
+
+Version 2.0.0 adds saturation-aware conformal clustering, the smoothed randomized
+p-value comparator, the controlled exchangeability simulation, the exact
+Poisson-binomial saturation probability, the split-sample alignment, the k_n sweep
+and timing measurements.
+
+- `paper/article-vacuity.pdf` — current manuscript (20 pages)
+- `paper/*.py` — v2 analysis scripts
+- `paper/*.json` — cached run tables for the v2 tables and figures
+- `paper/figures/` — Figures 1–2
+- `paper/README.md` — table-to-script map and runtime notes
+- `.data/` — Fashion-MNIST and UCI Image Segmentation raw data
+
+Legacy v1 files remain in `scripts/` and `results/`.
+
+Code and data: concept DOI 10.5281/zenodo.25047067 (version 2.0.0).
+
 # Code for "Vacuous Prediction Sets in Conformal Clustering: When the Conformity Score Saturates"
 
 This repository contains the analysis scripts and the cached run tables that produce every
