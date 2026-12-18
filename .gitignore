@@ -20,6 +20,8 @@ data/
 *.log
 *.out
 *.pdf
+!paper/article-vacuity.pdf
+!paper/figures/*.pdf
 
 # OS noise
 .DS_Store

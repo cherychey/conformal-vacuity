@@ -1,106 +1,73 @@
-## Version 2.0.0
+# Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets
 
-Version 2.0.0 adds saturation-aware conformal clustering, the smoothed randomized
-p-value comparator, the controlled exchangeability simulation, the exact
-Poisson-binomial saturation probability, the split-sample alignment, the k_n sweep
-and timing measurements.
+Code, cached run tables and manuscript for the paper of the same title (version 2.0.0).
 
-- `paper/article-vacuity.pdf` — current manuscript (20 pages)
-- `paper/*.py` — v2 analysis scripts
-- `paper/*.json` — cached run tables for the v2 tables and figures
-- `paper/figures/` — Figures 1–2
-- `paper/README.md` — table-to-script map and runtime notes
-- `.data/` — Fashion-MNIST and UCI Image Segmentation raw data
+## Versions
 
-Legacy v1 files remain in `scripts/` and `results/`.
+- **v2.0.0 (current)**: everything in `paper/`: manuscript, figures, analysis scripts, cached run tables, and the script-to-result map in `paper/README.md`.
+- **v1.0.0 (legacy)**: the original submission under the title "Vacuous Prediction Sets in Conformal Clustering: When the Conformity Score Saturates". Its files remain in `scripts/` and `results/` for the historical record and are not used by the v2 tables.
 
-Code and data: concept DOI 10.5281/zenodo.25047067 (version 2.0.0).
-
-# Code for "Vacuous Prediction Sets in Conformal Clustering: When the Conformity Score Saturates"
-
-This repository contains the analysis scripts and the cached run tables that produce every
-table and every number in the manuscript.
-
-## What is here
+## Repository layout
 
 ```
-scripts/     analysis scripts (Python 3.11)
-results/     cached run tables (JSON) that the tables are computed from
+paper/                  v2 manuscript, figures and analysis package
+  article-vacuity.tex   manuscript source
+  article-vacuity.pdf   compiled manuscript
+  README.md             v2 script-to-result map and runtime notes
+  figures/              Figures 1 and 2 (PDF and PNG)
+  *.py                 v2 analysis scripts
+  *.json               cached run tables for the v2 results
+scripts/, results/      legacy v1.0.0 scripts and cached results
+.data/                  Fashion-MNIST and UCI Image Segmentation raw data
 ```
 
 ## Requirements
 
-```
+```bash
 pip install -r requirements.txt
 ```
 
-The scripts import `weighted_conformal_clustering`, the package released with Nath, Hur
-and Allen (2026). Clone it and put it on the path:
+## Third-party dependency: weighted_conformal_clustering
 
-```
-git clone https://github.com/DataSlingers/Weighted_Conformal_Clustering.git
-export PYTHONPATH="$PYTHONPATH:$(pwd)/Weighted_Conformal_Clustering"
+The scripts import `weighted_conformal_clustering` and the MNIST embedding from the repository released with Nath, Hur and Allen (2026). That repository has no licence file, so its code is **not** redistributed here. Clone it into `paper/wcc_repo` from the repository root:
+
+```bash
+git clone https://github.com/DataSlingers/Weighted_Conformal_Clustering.git paper/wcc_repo
 ```
 
 On Windows PowerShell:
 
 ```powershell
-git clone https://github.com/DataSlingers/Weighted_Conformal_Clustering.git
-$env:PYTHONPATH = "$env:PYTHONPATH;$PWD\Weighted_Conformal_Clustering"
+git clone https://github.com/DataSlingers/Weighted_Conformal_Clustering.git paper\wcc_repo
 ```
 
-Data:
-- MNIST: the ten-dimensional autoencoder embedding `Reproducible_Code/Results/MNIST_10D.pkl`
-  in the repository above. No download needed.
-- Fashion-MNIST: downloaded by `torchvision` on first use.
+The clone provides both `paper/wcc_repo/weighted_conformal_clustering/` and the MNIST embedding `paper/wcc_repo/Reproducible_Code/Results/MNIST_10D.pkl`.
 
-## Which script produces which table
+## Quick start
 
-| Script | Produces |
-|---|---|
-| `extend_vacuity.py`, `extend_vacuity2.py` | main design: saturation rates, all-K, size, coverage (Tables 1–2) |
-| `agg_vacuity.py` | aggregates `vacuity_ext.json` into rates with Clopper–Pearson intervals |
-| `scc_setting.py`, `scc_setting2.py` | Gaussian-mixture simulation of Hur et al. (Table 4) |
-| `scc_extra.py` | GaMM simulation and the p=50 Gaussian setting |
-| `giq_est_counts.py` | GIQ saturation counts under the estimated alignment |
-| `k_variation.py` | the number of clusters K (zero mass and saturation) |
-| `wcc_runs.py`, `wcc_runs2.py` | weighted conformal clustering, run level |
-| `wcc_detail.py`, `wcc_detail2.py` | weighted construction, per-candidate-label accounting |
+Run the scripts from `paper/`:
 
-## Order of execution
-
-```
-python scripts/extend_vacuity.py
-python scripts/extend_vacuity2.py
-python scripts/agg_vacuity.py
-python scripts/scc_setting2.py
-python scripts/scc_extra.py
-python scripts/giq_est_counts.py
-python scripts/k_variation.py
-python scripts/wcc_runs2.py
-python scripts/wcc_detail.py
-python scripts/wcc_detail2.py --n_cal 4500 --clip 1e-6
+```bash
+cd paper
+python exact_sim.py        # controlled exchangeability simulation, about 15 seconds
+python major_exp.py        # main gate/alpha/p-value/TV results
 ```
 
-Total runtime is dominated by the WCC scripts, which refit the mixture once per test point;
-on a laptop they take tens of minutes. The `results/` files are the outputs of exactly these
-scripts and can be used to recompute the tables without rerunning the experiments.
+See `paper/README.md` for the complete manuscript-item-to-script mapping and which cached JSON file backs each table and figure.
 
-## Cached results
+## Data and attribution
 
-`results/` contains the JSON tables used in the manuscript. Each row is one run: fold, seed,
-calibration size, alignment, score, and the measured quantities (saturation indicator, all-K
-fraction, set size, coverage, zero mass). They are included so that every number in the paper
-can be checked without a full rerun.
-
-## License
-
-Code: MIT (add the licence file you prefer). Data derived from MNIST and Fashion-MNIST keep
-their original licences; the MNIST embedding is redistributed from Nath et al. (2026).
+- **MNIST**: the ten-dimensional autoencoder embedding `MNIST_10D.pkl` distributed in the upstream repository of Nath, Hur and Allen (2026), obtained by the clone command above. Original MNIST: LeCun, Cortes and Burges.
+- **Fashion-MNIST**: Xiao, Rasul and Vollgraf (2017), *Fashion-MNIST: a Novel Image Dataset for Benchmarking Machine Learning Algorithms*. Files `t10k-images-idx3-ubyte.gz` and `t10k-labels-idx1-ubyte.gz` are included in `.data/fashion/` under the MIT licence of the Fashion-MNIST dataset.
+- **UCI Image Segmentation**: University of California, Irvine, Machine Learning Repository, *Image Segmentation* dataset (19 features, 7 classes, 2310 instances), https://archive.ics.uci.edu/dataset/50/image+segmentation. Included in `.data/uci_segment/` under the Creative Commons Attribution 4.0 International (CC BY 4.0) licence, https://creativecommons.org/licenses/by/4.0/. Attribution: UCI Machine Learning Repository.
+- **scikit-learn digits**: loaded at run time with `sklearn.datasets.load_digits`; no raw data file is stored here.
 
 ## Citation
 
-If you use this code, cite the manuscript and the archived release:
+If you use this code or data, cite the manuscript and the archived release:
 
-> [Authors]. Vacuous Prediction Sets in Conformal Clustering: When the Conformity Score
-> Saturates. Manuscript, 2026. Code and data: DOI [to be inserted]
+> Husty Serviana Husain, Utari Wijayanti and Fitriani Agustina. *Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets.* Manuscript, 2026. Code and data: concept DOI [10.5281/zenodo.25047067](https://doi.org/10.5281/zenodo.25047067), version 2.0.0. Version 1.0.0: DOI 10.5281/zenodo.25047068.
+
+## Licence
+
+Code: MIT License, Copyright (c) 2026 Husty Serviana Husain, Utari Wijayanti and Fitriani Agustina. Third-party data retain their own licences as stated above.
