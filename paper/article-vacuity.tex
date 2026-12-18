@@ -1,0 +1,594 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage[authoryear,round]{natbib}
+
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\title{\bfseries Saturation-Aware Conformal Clustering:\\ Diagnosing and Avoiding Vacuous Prediction Sets}
+\author{Husty Serviana Husain\textsuperscript{1,*}, Utari Wijayanti\textsuperscript{1}, Fitriani Agustina\textsuperscript{1}\\
+\small \textsuperscript{1}Department of Mathematics Education, Universitas Pendidikan Indonesia, Bandung, Indonesia\\
+\small \textsuperscript{*}Corresponding author: serviana@upi.edu}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Split conformal clustering returns a set of cluster labels. It degenerates when the quantile reaches the top of the score range: every query then receives every label. We call this saturation and show it is predictable from calibration data. For a score bounded by its maximum, the quantile reaches it if and only if enough calibration scores equal it, and then every label is included; the criterion holds for both standard scores. Pointwise monotone transforms leave the sets unchanged; only score reordering can repair saturation. For a fixed alignment the conditional saturation probability is given exactly by a Poisson-binomial law. We propose saturation-aware conformal clustering: a symmetric per-candidate gate augments the calibration count with the candidate and, when saturation is predicted, switches to the negative log posterior of the training mixture. The gate is exactly valid under exchangeability and, in the stochastic-label setting, inherits the coverage bound of Hur et al. A smoothed randomized p-value is a strong comparator; neither uniformly dominates. On MNIST and Fashion-MNIST, 17 to 83 percent of runs saturate; under the estimated alignment at calibration size 500 the gate lowers the average set size from 3.97 to 2.80 labels on MNIST and from 5.70 to 2.79 on Fashion-MNIST, with no saturated run. On digits the standard score saturates in half the runs and the gate never; on a tabular UCI dataset (seven classes) it saturates in 77 to 90 percent of runs and the gate in none. Report saturation alongside coverage.
+\end{abstract}
+
+\vspace{0.6em}
+\noindent\textbf{Keywords:} conformal prediction; clustering; saturation; coverage; prediction sets; mixture model
+
+\section{Introduction}
+
+Split conformal prediction \citep{vovk2005} turns any point predictor into a set-valued one with a distribution-free coverage guarantee, by calibrating a conformity score on held-out data. Conformal clustering applies the same device when the labels themselves are estimated. \citet{hur2026} propose split conformal clustering with stochastic labels: a mixture is fitted on a training sample, a classifier is fitted to labels drawn from that mixture, a second mixture fitted on the calibration sample supplies soft labels, the two label spaces are aligned, and a score is calibrated. The output is a set of cluster labels for a query point.
+
+A set of cluster labels is useful only if it is smaller than the label set. This paper is about the regime in which it is not: the calibrated threshold reaches the maximum of the score range and every query point receives every label. The set is then nominally valid but carries no information about the label. On the benchmark datasets we study, this happens in up to five runs out of six.
+
+Three things are needed to say anything useful about such a failure. One is a criterion: which property of the calibration sample decides whether the threshold saturates? Another is scope: which scores and which classifiers produce it? The third is a repair that respects the invariance that makes conformal prediction work in the first place. The first two are elementary: a lemma on order statistics, four propositions and five corollaries. The third is a calibration procedure, Algorithm~1, whose exchangeability statement and stochastic-label coverage bound are Proposition~\ref{prop:gate} and Corollary~\ref{cor:gate-bound}; we also evaluate it against a randomized conformal p-value and a probabilistic classifier.
+
+The contributions are as follows.
+(i) An elementary saturation criterion (Lemma~\ref{lem:saturation}): for a score with attainable maximum $s_{\max}$, the calibrated quantile attains $s_{\max}$ if and only if at least $n-k+1$ calibration scores equal $s_{\max}$, in which case the prediction set is the entire label set. The condition is the same for the one-minus-probability score and for the generalised inverse quantile score.
+(ii) An invariance result: strictly increasing \emph{pointwise} transformations of the score leave the sets unchanged, so smoothing and pointwise monotone recalibration cannot repair a saturating score; only changes in the ordering can.
+(iii) A free diagnostic, $N_{\max}\ge n-k+1$ (equivalently $z\ge (n-k+1)/n$), computable before calibration, a link to the consistency term of the coverage bound of \citet{hur2026}, and the exact conditional saturation probability of Corollary~\ref{cor:poibin}: a Poisson-binomial tail that can be computed before the stochastic labels are drawn.
+(iv) \emph{Saturation-aware conformal clustering} (Algorithm~1 and Proposition~\ref{prop:gate}): for each candidate label the gate uses the calibration count augmented with that candidate point, so the selection rule is symmetric in the calibration sample and the candidate; when the gate fires, the score switches to the negative log posterior of the training mixture, computed in log space. Corollary~\ref{cor:gate-bound} shows that the coverage bound of \citet{hur2026} applies with the same consistency and stability terms, because its proof passes through a total-variation bound on the joint law of the sample pairs. The gate costs one pass over the calibration data and adds no estimation.
+(v) An evaluation on a reference alignment and on an estimated alignment that a user can compute, on three image datasets and one tabular UCI dataset; the evaluation includes the randomized smoothed conformal p-value and SVM-Platt as comparators, levels $\alpha=0.05$ and $0.10$, a sweep of the number of neighbours, paired bootstrap comparisons, timing, and a quantitative comparison with the total-variation bound of Proposition~\ref{prop:tv}. The two-dimensional mixture and Gamma simulations of \citet{hur2026} and the weighted construction of \citet{nath2026} are also reported.
+
+The paper is organised as follows. Section~\ref{sec:related} situates the work, Section~\ref{sec:framework} fixes notation and the scores, and Section~\ref{sec:theory} contains the theory. Section~\ref{sec:gated} develops and proves the saturation-aware procedure. Section~\ref{sec:design} describes the experimental design, Section~\ref{sec:results} the main saturation results, and Section~\ref{sec:remedies} the remaining scores and simulations. Section~\ref{sec:diagnostics} gives diagnostics, reporting recommendations and the quantitative comparison with the total-variation bound, Section~\ref{sec:limitations} states the limitations, and Appendix~\ref{app:wcc} reports the weighted construction.
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Conformal scores for classification.} \citet{sadinle2019} study set-valued classifiers that minimise the expected set size subject to a coverage level, and use the one-minus-probability score that concerns us here. \citet{romano2020} replace the raw probability by the cumulative probability mass down to the candidate label, randomised by a uniform draw, which adapts the set to the difficulty of each point; this is the generalised inverse quantile score that \citet{hur2026} use. \citet{angelopoulos2021} add a penalty on low-ranked labels, which bounds the set size from above; we evaluate a deterministic version of that penalty as a repair in Section~\ref{sec:remedies}. The one-minus-probability score of a label is a pointwise decreasing function of $\hat\pi(c\mid x)$, so Proposition~\ref{prop:invariance} applies to it. The GIQ and rank-penalised scores of a label depend on the probabilities of the \emph{other} labels at the same point --- on the mass above it, and on its rank --- so they are not pointwise transforms of the one-minus-probability score. That is exactly why a change of ordering can change the sets, and it is the mechanism the repairs of Section~\ref{sec:remedies} exploit.
+
+\paragraph{Conformal clustering.} \citet{hur2026} introduce split conformal clustering with stochastic labels and prove a finite-sample coverage bound in terms of a consistency term and a stability term; \citet{nath2026} extend the construction to weighted conformal prediction; \citet{nouretdinov2020} develop a multi-level conformal clustering technique for clustering and anomaly detection with a different notion of validity. The present paper does not propose a new clustering procedure; it characterises one failure mode of the scores used by the first two and proposes a modification of the calibration step that avoids it.
+
+\paragraph{Labels that are not the truth.} The calibration labels of conformal clustering are drawn from a mixture, so they are noisy by construction. \citet{einbinder2024} show that conformal prediction retains validity under label noise but can become conservative, and \citet{sesia2025} characterise the coverage inflation and deflation induced by contaminated calibration labels and propose adaptive corrections. Our Proposition~\ref{prop:tv} is in the same spirit: it bounds the probability that a drawn label is unsupported by the total variation distance between the soft label and the classifier, which is the label-noise quantity those papers analyse.
+
+\paragraph{Conformal prediction and clustering uncertainty.} Distribution-free prediction sets go back to \citet{vovk2005}, with finite-sample constructions and set-valued classifiers developed by \citet{lei2013} and \citet{sadinle2019}; \citet{angelopoulos2023} give an overview. Clustering uncertainty is usually quantified through posterior credible balls under a Bayesian mixture, as in \citet{wade2018}, which targets a different notion of uncertainty from the frequentist label sets studied here.
+
+\paragraph{Selection and aggregation of scores.} \citet{yang2025} study the selection and aggregation of conformal prediction sets from a family of candidate procedures, and \citet{liang2025} study conformal prediction after data-dependent model selection. In those works the selection criterion is typically based on calibration-data summaries such as empirical coverage or average set size, and the goal is predictive efficiency. Our gate differs in both respects: it selects between two fixed training-sample objects by the exact saturation criterion of Lemma~\ref{lem:saturation}, and it restores symmetry per candidate label by augmenting the count with the candidate point. For non-exchangeable data, \citet{barber2023} give a coverage bound in terms of total variation between the joint law of the scores and its swapped versions; the proof of \citet{hur2026} specialises this device to the clustering labels, which is what allows the bound to extend to the gated score in Corollary~\ref{cor:gate-bound}.
+
+\section{Framework}\label{sec:framework}
+
+\paragraph{Data and procedure.} Let $X_1,\dots,X_n \in \mathbb{R}^p$ be calibration points, and let $\hat\gamma_{\mathrm{cal}}$ be a stochastic clustering fitted on them, so that $\hat\gamma_{\mathrm{cal}}(x)$ is a probability vector over $K$ cluster labels. Let $\hat\pi(\cdot\mid x)$ be a classifier fitted on the training sample to labels drawn in the same way, and let $f(x) = \arg\max_k \hat\pi(k\mid x)$ be its hard prediction. Because the cluster labels of the two fits are arbitrary, an alignment $\sigma$ maps raw cluster labels to the classifier's labels. For calibration point $j$ we first draw the raw mixture label
+\[
+\tilde\gamma_j \sim \mathrm{Cat}\big(\hat\gamma_{\mathrm{cal}}(X_j)\big),
+\]
+and then set $\gamma_j = \sigma(\tilde\gamma_j)$. The reference alignment is the component-to-digit mapping determined by the fitted calibration mixture and the true labels; it is a fixed map once the fitted objects are given. The estimated alignment is obtained by linear assignment between the classifier's hard labels $f(X_j)$ and the drawn raw labels $\tilde\gamma_j$ on the calibration sample; it therefore depends on the drawn labels and is not a fixed map. With $k = \lceil (n+1)(1-\alpha)\rceil$, the calibrated quantile is the $k$-th smallest of $s_1,\dots,s_n$, and the prediction set at a query $x$ is $C(x) = \{c : s(c,x) \le \hat q\}$.
+
+\paragraph{Scores.} We consider four.
+The \emph{one-minus-probability} score is $s(c,x) = 1 - \hat\pi(c \mid x)$, bounded by $s_{\max}=1$ with $s=1$ exactly when $\hat\pi(c\mid x)=0$; it is the score of \citet{sadinle2019}.
+The \emph{generalised inverse quantile} (GIQ) score of \citet{romano2020}, as implemented by \citet{hur2026}, ranks the labels at $x$ by decreasing probability, cumulates, and sets the score of label $c$ to its cumulative mass minus a uniformly randomised fraction of its own probability; it is also bounded by $1$, and a label with $\hat\pi(c\mid x)=0$ receives exactly $1$, because the whole mass lies above it.
+The \emph{rank-penalised} score adds $\lambda\max(r-1-\kappa,0)$ to the cumulative mass, where $r$ is the label's rank and $\lambda,\kappa$ are fixed; we use $\lambda=0.01$ and $\kappa=2$ in the spirit of \citet{angelopoulos2021}.
+The \emph{negative log probability} score is $s(c,x) = -\log \hat\pi(c\mid x)$, which is unbounded above and therefore has no attainable maximum when probabilities can vanish; we use it to separate a genuine zero from a floating-point zero.
+
+\section{Theory}\label{sec:theory}
+
+\begin{lemma}[Saturation identity]\label{lem:saturation}
+Let $s_1,\dots,s_n$ be calibration scores taking values in $(-\infty, s_{\max}]$, with $s_{\max}$ attained by at least one score, let $k \in \{1,\dots,n\}$, and let $\hat q$ be the $k$-th smallest score. Then
+\[
+\hat q = s_{\max} \quad\Longleftrightarrow\quad N_{\max} := \#\{j : s_j = s_{\max}\} \ge n-k+1 .
+\]
+In that case $s(c,x) \le s_{\max} = \hat q$ for every label $c$ and every query $x$, so $C(x)$ is the entire label set.
+\end{lemma}
+
+\begin{proof}
+The $k$-th smallest order statistic equals the maximum of the sample if and only if the $n-k+1$ largest order statistics all equal the maximum, which happens if and only if at least $n-k+1$ observations equal $s_{\max}$. If $\hat q = s_{\max}$, then $s(c,x) \le s_{\max} = \hat q$ for every label $c$, so $C(x)$ contains every label. Conversely, if $\hat q < s_{\max}$, then every label $c$ with $s(c,x) = s_{\max}$ has $s(c,x) > \hat q$ and is excluded; whenever such a label exists at $x$, the set is not the full label set.
+\end{proof}
+
+\begin{remark}
+The two scores of Section~\ref{sec:framework} differ in their dependence on the probabilities but not in their maximum: both assign $1$ to a label with zero probability, the one-minus-probability score by subtraction and the GIQ score by cumulating a full unit of mass above it. Lemma~\ref{lem:saturation} therefore applies to both with $s_{\max}=1$, and the condition is the same. What differs is only the numerical route: for GIQ the saturated value $1$ is obtained by a cumulative sum, so a rounding error of one ulp can produce a test score marginally above $1$ and remove a label from a set that is otherwise full; this is why a saturated run may show an all-$K$ fraction near $0.97$ rather than exactly $1$.
+\end{remark}
+
+\begin{proposition}[Invariance]\label{prop:invariance}
+Let $\phi$ be strictly increasing and let $s'_j = \phi(s_j)$. Then the calibrated quantile of the transformed scores is $\hat q' = \phi(\hat q)$, and the prediction sets coincide: $\{c : s'(c,x) \le \hat q'\} = \{c : s(c,x) \le \hat q\}$ for every $x$.
+\end{proposition}
+
+\begin{proof}
+A strictly increasing map preserves order, hence the $k$-th order statistic maps to the $k$-th order statistic of the transformed sample; and $s' \le \phi(\hat q)$ if and only if $s \le \hat q$.
+\end{proof}
+
+\begin{corollary}[No pointwise monotone repair]\label{cor:no-repair}
+Let $s' = \phi(s)$ for a strictly increasing $\phi$ applied pointwise to the score value, the same $\phi$ for every pair $(c,x)$. Then the prediction sets are unchanged. Laplace smoothing of nearest-neighbour proportions is such a map: the proportion is a ratio of integers, and the smoothed value is strictly increasing in the count. Recalibrations that are not pointwise in the score --- temperature scaling and Platt scaling, where the new probability of a label depends on the other logits at the same point --- may reorder the scores across points and are not covered by Proposition~\ref{prop:invariance}. Only a transformation that changes the ordering can change the sets.
+\end{corollary}
+
+\noindent The corollary replaces an empirical observation: rows of a table for smoothed and unsmoothed probabilities are identical because of Proposition~\ref{prop:invariance}, not because of the data.
+
+\begin{corollary}[$-\log p$ is a pointwise transform]\label{cor:logp}
+Since $s = 1-\hat\pi \in [0,1]$, the map $s \mapsto -\log(1-s)$ is strictly increasing, so $-\log\hat\pi$ satisfies Proposition~\ref{prop:invariance} with $\phi(s) = -\log(1-s)$ and the same $\phi$ at every pair. In exact arithmetic the two scores produce identical sets at every query point. The difference observed on the mixture posterior is therefore entirely a floating-point effect: $1-\hat\pi$ collapses every probability below about $1.1\times10^{-16}$ to the score value one, which creates ties at the maximum and moves the order statistic, while $-\log\hat\pi$ keeps those values apart.
+\end{corollary}
+
+\begin{corollary}[Diagnostic, and an equivalence for kNN]\label{cor:diagnostic}
+Under the one-minus-probability score $s_j = s_{\max} = 1$ exactly when $\hat\pi(\sigma(\gamma_j)\mid X_j) = 0$, so the condition of Lemma~\ref{lem:saturation} reads $z_n \ge (n-k+1)/n$ with $z_n$ the empirical zero mass. With a nearest-neighbour classifier, whose probabilities are integer counts over $k_n$, this is an equivalence and $z_n$ can be computed before the quantile is formed. For GIQ the same count decides saturation in exact arithmetic; in floating point $\hat q$ can fall one ulp below $1$ and a test score can exceed $1$ by one ulp, so saturation must be decided by $N_{\max}$, not by comparing $\hat q$ with $1$.
+\end{corollary}
+
+\begin{proposition}[Link with the consistency term]\label{prop:tv}
+Let $p(X) = \sigma\circ\hat\gamma_{\mathrm{cal}}(X) \in \Delta^{K-1}$ be the soft label from which $\gamma$ is drawn, $\hat\pi(\cdot\mid X)$ the classifier's probabilities, and $z(X) = \sum_c p_c(X)\,\mathbf{1}\{\hat\pi_c(X)=0\}$ the probability that a drawn label is unsupported. With $\mathrm{TV}(u,v) = \sum_c (u_c-v_c)_+$,
+\[
+\mathbb{E}\big[z(X)\big] \;\le\; \mathbb{E}\,\mathrm{TV}\big(p(X),\hat\pi(X)\big).
+\]
+Because $p$ is fitted on the calibration sample itself, the in-sample form holds as well,
+\[
+\mathbb{E}[z_n] \;\le\; \mathbb{E}\Big[\tfrac1n\textstyle\sum_{j=1}^{n}\mathrm{TV}\big(p(X_j),\hat\pi(X_j)\big)\Big],
+\]
+which is the counterpart of the in-sample consistency term $E_n$ of \citet{hur2026}. The pointwise saturation bound that Markov's inequality would give from this display is superseded by the exact conditional calculation of Corollary~\ref{cor:poibin}, which requires no expectation over the label draws.
+\end{proposition}
+
+\begin{proof}
+On the set where $\hat\pi_c = 0$ we have $(p_c-\hat\pi_c)_+ = p_c$, and the sum over that set is at most the sum over all $c$ of the positive part, which is $\mathrm{TV}$.
+\end{proof}
+
+
+
+\begin{corollary}[Exact conditional saturation probability]\label{cor:poibin}
+\sloppy
+Fix the calibration covariates $X_1,\dots,X_n$, their true labels when the reference alignment is used, the fitted calibration mixture, and a fixed alignment $\sigma$ (for the reference alignment $\sigma$ is determined by the fitted mixture and those true labels). Let $p(X)=\sigma\circ\hat\gamma_{\mathrm{cal}}(X)$ and $z_j = z(X_j)=\sum_c p_c(X_j)\mathbf{1}\{\hat\pi_c(X_j)=0\}$. Conditional on these quantities and on the fitted objects, the indicators $B_j = \mathbf{1}\{\hat\pi(\gamma_j\mid X_j)=0\}$ are independent Bernoulli variables with success probabilities $z_j$, and for the one-minus-probability score
+\[
+\Pr\{\hat q = s_{\max}\mid X_1,\dots,X_n,\text{ true calibration labels (if reference)}\}\ =\ \Pr\Big\{\sum_{j=1}^{n} B_j \ge n-k+1\Big\}.
+\]
+\end{corollary}
+
+\begin{proof}
+Given the calibration covariates, the true calibration labels when needed for the reference alignment, the fitted objects and the fixed alignment, the raw draws $\tilde\gamma_j\sim\mathrm{Cat}(\hat\gamma_{\mathrm{cal}}(X_j))$ are independent, and $\gamma_j=\sigma(\tilde\gamma_j)$ is a deterministic function of $\tilde\gamma_j$. Hence $B_j$ is Bernoulli with probability $\sum_c P(\gamma_j=c\mid X_j)\mathbf{1}\{\hat\pi(c\mid X_j)=0\}=z_j$, and independence follows from independence of the draws. By Corollary~\ref{cor:diagnostic}, $\hat q=s_{\max}$ if and only if at least $n-k+1$ calibration scores equal one, which for the one-minus-probability score is the event that at least $n-k+1$ of the $B_j$ are one. The right-hand side is the Poisson-binomial tail probability and is computed exactly by dynamic programming on the independent Bernoullis. If $\sigma$ is the estimated alignment, it depends on the drawn labels, so the conditional independence argument does not apply; the formula is exact only for fixed $\sigma$ such as the reference alignment.
+\end{proof}
+
+\begin{remark}
+The consistency term of \citet{hur2026} is $E_n(\gamma) = n^{-1}\sum_i \mathbb{E}\|\hat\gamma_n(X_i) - \gamma^\ast(X_i)\|_1$, an average of the same $\ell_1$ distance, between the fitted soft labels and the truth. Proposition~\ref{prop:tv} compares two fitted objects instead, the calibration mixture and the classifier, so the two quantities are related but not identical quantities. The point of the comparison is qualitative and, we think, the right way to read the coverage results below: a label-space mismatch of size $\varepsilon$ produces under-coverage of order $\varepsilon$ when it falls on labels the classifier still supports, and produces saturation when it falls on labels it does not.
+\end{remark}
+
+
+\begin{proposition}[Weighted saturation]\label{prop:weighted}
+Let $w_1,\dots,w_n$ be calibration weights, $w_{n+1}$ the weight of the test point, and $W = \sum_j w_j + w_{n+1}$. As in weighted conformal prediction the test-point mass is placed at $+\infty$, so for a finite $t$ the weighted distribution function is
+\[
+F_w(t) = \frac{\sum_{j} w_j\,\mathbf{1}\{s_j \le t\}}{W},
+\]
+and $\hat q_w$ is the smallest $t$ with $F_w(t) \ge 1-\alpha$, which is $+\infty$ when the calibration weights alone never reach the target. Then $\hat q_w \ge s_{\max}$ if and only if
+\[
+\frac{\sum_{j:\,s_j = s_{\max}} w_j \;+\; w_{n+1}}{W} \;>\; \alpha ,
+\]
+and in that case, whenever the weights do not depend on the candidate label, every label belongs to the set. For the weighted construction of \citet{nath2026} the test-point weight depends on the candidate label, so the statement is read per candidate: label $c$ is admitted unconditionally when its own weighted quantile satisfies the inequality.
+\end{proposition}
+
+\begin{proof}
+$F_w$ is non-decreasing in $t$ on the finite support and takes the value $\sum_j w_j/W = 1 - w_{n+1}/W < 1$ at $t = s_{\max}$; it never exceeds that value. The quantile is at least $s_{\max}$ exactly when no $t < s_{\max}$ reaches $1-\alpha$, that is, when the mass below $s_{\max}$ is less than $1-\alpha$. That mass is $1 - \big(\sum_{j: s_j=s_{\max}} w_j + w_{n+1}\big)/W$, because the only mass above $s_{\max}$ is the test point's, and requiring it to fall below $1-\alpha$ gives the displayed inequality.
+\end{proof}
+
+\section{Saturation-aware conformal clustering}\label{sec:gated}
+
+The diagnostic of Corollary~\ref{cor:diagnostic} is turned into a calibration procedure. Write $\hat g$ for the mixture fitted on the \emph{training} sample --- the one that generated the labels the classifier was trained on, not the calibration mixture --- and let $s_{\mathrm{base}}(c,x) = 1-\hat\pi(c\mid x)$ and $s_{\mathrm{fb}}(c,x) = -\log\hat g(c\mid x)$. The fallback is evaluated in log space (the log posterior of the Gaussian mixture), because $\hat g(c\mid x)$ can underflow to zero for a distant query point even when the covariances carry a positive regularisation; computing $-\log$ of a probability that has already become zero would turn the score into $+\infty$ and undo the purpose of the fallback.
+
+\begin{center}
+\fbox{\parbox{0.93\textwidth}{
+\textbf{Algorithm 1. Saturation-aware conformal clustering at level $\alpha$.}\\[2pt]
+\textbf{Input:} training sample (fitted objects $\hat\pi$, $\hat g$), calibration pairs $\{(X_j,\gamma_j)\}_{j=1}^{n}$, query $x$; $k=\lceil(n+1)(1-\alpha)\rceil$, $m=n-k+1$.\\
+1.\ For each calibration pair compute $s_{\mathrm{base},j}=1-\hat\pi(\gamma_j\mid X_j)$ and $s_{\mathrm{fb},j}=-\log\hat g(\gamma_j\mid X_j)$; set $q_{\mathrm{base}}$ and $q_{\mathrm{fb}}$ to their $k$-th smallest values, and $N_{\max}=\#\{j:\hat\pi(\gamma_j\mid X_j)=0\}$.\\
+2.\ For every candidate label $c$, compute $N_c=N_{\max}+\mathbf{1}\{\hat\pi(c\mid x)=0\}$.\\
+3.\ Admit $c$ if ($N_c<m$ and $s_{\mathrm{base}}(c,x)\le q_{\mathrm{base}}$) or ($N_c\ge m$ and $s_{\mathrm{fb}}(c,x)\le q_{\mathrm{fb}}$).\\
+\textbf{Output:} the set $C(x)$ of admitted labels.
+}}
+\end{center}
+
+The gate is defined on the augmented sample, so that validity does not depend on an appeal to the calibration sample alone. Proposition~\ref{prop:gate} states the exact statement under exchangeability; Corollary~\ref{cor:gate-bound} addresses the stochastic-label setting of conformal clustering, where the calibration labels are drawn rather than observed.
+
+\begin{proposition}[Validity of the gate]\label{prop:gate}
+\sloppy
+Suppose the $n$ calibration pairs and the query pair $(X_{n+1},Y_{n+1})$ are exchangeable, and $\hat\pi$ and $\hat g$ are fixed by the training sample. For a candidate $c$ let $N_c = N_{\max} + \mathbf{1}\{\hat\pi(c\mid x)=0\}$, use $s_{\mathrm{base}}$ if $N_c < m$ and $s_{\mathrm{fb}}$ otherwise, for a fixed $m$ (we take $m=n-k+1$), and admit $c$ when its selected score does not exceed the $k$-th smallest calibration score under the same selected score. Then
+\[
+\Pr\{Y_{n+1}\in C(X_{n+1})\}\ge 1-\alpha .
+\]
+\end{proposition}
+
+\begin{proof}
+At $c=Y_{n+1}$ the augmented sample is the full sample of $n+1$ exchangeable pairs, and $N_c$ is invariant under its permutations, so all $n+1$ pairs are scored by the same function and the $n+1$ scores are exchangeable. Admission is the event that the query score is at most the $k$-th smallest of the $n$ calibration scores, which has probability at least $k/(n+1) \ge 1-\alpha$ with $k=\lceil(n+1)(1-\alpha)\rceil$. The fallback is finite and unbounded above, so it has no attainable maximum and a run selected for the fallback cannot saturate.
+\end{proof}
+
+\begin{corollary}[Coverage bound in the stochastic-label setting]\label{cor:gate-bound}
+Under the conditions of Theorem~1 of \citet{hur2026} (arXiv:2604.03488v2), with a fixed alignment $\sigma$ such as the reference alignment, the gated score satisfies
+\[
+\Pr\{Y_{n+1}\in C(X_{n+1})\}\ \ge\ 1-\alpha-\frac{n}{n+2}E_{n/2}(\gamma)-\frac{n}{2(n+2)}S_{n/2}(\gamma),
+\]
+with the same consistency term $E_{n/2}(\gamma)$ and stability term $S_{n/2}(\gamma)$ as in their bound.
+\end{corollary}
+
+\begin{proof}
+\sloppy
+In arXiv:2604.03488v2 the main coverage result is Theorem~1, proved in their Appendix~A.1. Their equation~(7) states, in terms of the joint law $\rho$ of the $n+1$ labelled pairs,
+\[
+\Pr\{Y_{n+1}\in C(X_{n+1})\}\ \ge\ 1-\alpha-\frac{1}{n+1}\sum_{i=1}^{n}\mathrm{TV}(\rho,\rho^{i\leftrightarrow n+1}),
+\]
+where $\rho^{i\leftrightarrow n+1}$ is the law of $\rho$ after swapping the $i$-th pair with the query pair. They then bound the sum of total variations by $nE_{n/2}(\gamma)+n^2S_{n/2}(\gamma)$ using only the joint law of the clustering labels.
+
+We spell out the step that passes from pairs to scores. Let $z=(z_1,\dots,z_{n+1})$ denote the augmented sample, with $z_i=(X_i,\eta_i)$ and $\eta_i$ the pair's label. Given the trained objects $\hat\pi$ and $\hat g$ and a fixed alignment $\sigma$, the number $N(z)=\sum_{j=1}^{n+1}\mathbf{1}\{\hat\pi(\eta_j\mid X_j)=0\}$ is invariant under permutations of the $n+1$ pairs. Define $f(z)\in\mathbb{R}^{n+1}$ by $f(z)_i=s_{\mathrm{base}}(z_i)$ if $N(z)<m$ and $f(z)_i=s_{\mathrm{fb}}(z_i)$ otherwise. Because $f$ treats all coordinates with the same score once the symmetric choice is made,
+\[
+f(z^{i\leftrightarrow n+1})=f(z)^{i\leftrightarrow n+1}\qquad\text{for every }i.
+\]
+Hence $\mu=f_\#\rho$ and $\mu^{i\leftrightarrow n+1}=f_\#\rho^{i\leftrightarrow n+1}$. The data-processing inequality gives $\mathrm{TV}(\mu,\mu^{i\leftrightarrow n+1})\le\mathrm{TV}(\rho,\rho^{i\leftrightarrow n+1})$. Substituting into the displayed inequality of \citet{hur2026} and then using their bound on the total variation gives the stated result.
+\end{proof}
+
+\begin{remark}[Scope of the bound]\label{rem:gate-scope}
+The corollary is stated for a fixed alignment $\sigma$, which covers the reference alignment. The estimated alignment is computed from the drawn labels $\tilde\gamma_j$ and the classifier's hard labels on the calibration sample; it therefore depends on the calibration draws and is not a fixed map in the argument above. \citet{hur2026} likewise treat the classifier as a fixed map and do not explicitly cover the data-dependent alignment of their Step~5 in the proof of Theorem~1. We therefore do not claim the bound for the estimated alignment computed from the calibration draws; the exact exchangeability statement of Proposition~\ref{prop:gate} also does not cover it, because it requires exchangeable pairs with a fixed score map. Section~\ref{sec:diagnostics} gives a split-sample alignment computed without the calibration draws: Corollary~\ref{cor:poibin} then applies exactly, and Corollary~\ref{cor:gate-bound} holds with the consistency and stability terms of the composite map $\sigma\circ\hat\gamma_{\mathrm{cal}}$, whose stability term accounts for changes in $\sigma$ when one calibration point is replaced (Table~\ref{tab:pilot}). This is a limitation inherited for the calibration-draw alignment from the original proof, not introduced by the gate; empirically the estimated-alignment coverage is reported alongside the reference one throughout.
+\end{remark}
+
+
+
+
+The procedure is evaluated empirically in Section~\ref{sec:gate-perf}.
+
+\section{Experimental design}\label{sec:design}
+
+\paragraph{Data and splits.} MNIST, in the ten-dimensional autoencoder embedding released with \citet{nath2026}, and Fashion-MNIST, in ten principal components of the images, because the released embedding exists for MNIST only. We also use a third image dataset (scikit-learn digits, ten principal components) and a tabular UCI dataset (Image Segmentation, 19 features, seven classes). Ten stratified folds per dataset and three seeds, so thirty runs per cell; each run redraws the mixture initialisation, the stochastic calibration labels and the calibration subsample of size $n_{\mathrm{cal}} \in \{500, 4500\}$. Each fold is split equally into a training half and a calibration pool; the training size $n_{\mathrm{tr}}$ is $4500$ on MNIST and Fashion-MNIST, $808$ on digits and $1039$ on the UCI data. The classifier is a nearest-neighbour rule on $k_n = \lfloor\sqrt{n_{\mathrm{tr}}}\rfloor$ neighbours ($67$, $28$ and $32$ respectively), which is the pipeline released with \citet{nath2026}; Section~\ref{sec:remedies} replaces it by a Platt-scaled support vector machine and the trained mixture posterior.
+
+\paragraph{Alignments.} The reference alignment maps the components of the fitted calibration mixture to digits by the true labels and then to the classifier's label space through its own assignment; it is the alignment that \citet{hur2026} use to define their evaluation target $\hat\sigma_o^\ast$, not a step of their procedure, whose Step~5 aligns by linear assignment on hard labels, and it is unavailable in practice because it needs the true labels of the calibration sample. It does not depend on the individual draws $\tilde\gamma_j$, only on the fitted mixture and the true labels. The estimated alignment is the linear assignment between the classifier's hard labels $f(X_j)$ and the raw drawn labels $\tilde\gamma_j$ on the calibration sample; it uses the drawn labels, so it is data-dependent, and we return to the consequence for Corollary~\ref{cor:gate-bound} in Section~\ref{sec:limitations}. The two coincide in $52$--$63\%$ of MNIST runs and in $7$--$12\%$ of Fashion-MNIST runs, so they are genuinely different rules.
+
+\paragraph{Metrics.} Two different objects are measured and we keep them apart. \emph{Saturation} is the event $\hat q = s_{\max}$, a failure of the procedure; the \emph{saturation rate} is the fraction of runs in which it occurs, with the exact Clopper--Pearson interval. \emph{All-$K$} is the fraction of test points whose set contains every label; it counts saturation and also the honest full sets at points that are genuinely ambiguous under $\hat q < s_{\max}$, so it is reported as a characteristic of set size and never as a failure indicator. \emph{Size} is the average set size, and \emph{size$^\dagger$} and \emph{cov$^\dagger$} restrict to the runs that are not saturated, because a saturated run covers by construction and inflates the aggregate. \emph{Coverage} maps the set, which lives in the classifier's label space, to digits through an assignment estimated on the same fold; it therefore checks the pipeline rather than a theorem.
+
+\paragraph{The setting of \citet{hur2026}.} We also run their two-dimensional Gaussian-mixture simulation unchanged --- $K=3$ components with means $(1,1)$, $(3,4)$, $(4,1)$, covariance $\sigma^2 I_2$, $n=1000$, half for training and half for calibration, a Platt-scaled support vector machine with an RBF kernel and their GIQ score --- over the ten variance levels $\sigma^2 \in \{0.3,\dots,2.1\}$ and $400$ seeds, and we add the one-minus-probability score on the same fitted objects. Their published evaluation uses a single validation point per run; we evaluate $500$ fresh test points per run so that full sets are measurable.
+
+\section{Results}\label{sec:results}
+
+\subsection{Saturation prevalence}\label{sec:prevalence}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\caption{The design at $\alpha=0.10$, raw nearest-neighbour probabilities. \emph{rate} is the fraction of runs in which the quantile saturates, $\hat q = s_{\max}$, with its exact $95\%$ Clopper--Pearson interval over thirty runs; for this score all-$K$ equals the saturated indicator exactly, so the two coincide here. \emph{size} and \emph{cov} average over all runs; \emph{size$^\dagger$} and \emph{cov$^\dagger$} restrict to the runs that are not saturated. Smoothed probabilities give the same sets by Proposition~\ref{prop:invariance} and are not tabulated.}
+\label{tab:main}
+\begin{tabular}{lllcccccc}
+\toprule
+& & & & & & & \multicolumn{2}{c}{not saturated} \\
+\cmidrule(lr){8-9}
+Dataset & $n_{\mathrm{cal}}$ & Alignment & rate & 95\% CI & size & cov & size$^\dagger$ & cov$^\dagger$ \\
+\midrule
+MNIST & 500  & reference & 0.433 & [0.255, 0.626] & 5.31 & 0.960 & 1.72 & 0.930 \\
+      &      & estimated & 0.267 & [0.123, 0.459] & 3.97 & 0.948 & 1.78 & 0.928 \\
+      & 4500 & reference & 0.300 & [0.147, 0.494] & 4.09 & 0.937 & 1.55 & 0.910 \\
+      &      & estimated & 0.167 & [0.056, 0.347] & 2.98 & 0.924 & 1.58 & 0.909 \\
+\midrule
+Fashion & 500  & reference & 0.833 & [0.653, 0.944] & 8.71 & 0.964 & 2.27 & 0.787 \\
+        &      & estimated & 0.467 & [0.283, 0.657] & 5.70 & 0.868 & 1.94 & 0.752 \\
+        & 4500 & reference & 0.700 & [0.506, 0.853] & 7.61 & 0.934 & 2.05 & 0.779 \\
+        &      & estimated & 0.200 & [0.077, 0.386] & 3.47 & 0.790 & 1.83 & 0.738 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Saturation rates.} Table~\ref{tab:main} reports the design at $\alpha=0.10$. The saturation rate ranges from $0.167$ to $0.833$. Under the one-minus-probability score the quantile is either below the maximum or exactly at it, and a saturated run is vacuous at every test point, so all-$K$ equals the saturated indicator and the rate is a proportion of runs; the binomial interval of Table~\ref{tab:main} is the right one. A cluster bootstrap that resamples folds rather than runs gives intervals that are on average $0.05$ narrower in these eight cells, not wider --- with ten folds the cluster bootstrap is itself unstable --- and it changes no conclusion.
+
+\paragraph{Coverage on informative runs.} The aggregate coverage in Table~\ref{tab:main} ranges over $0.79$--$0.96$ and is always at or above the nominal $0.90$. Restricted to runs that are not saturated, it falls to $0.74$--$0.93$, and on Fashion-MNIST every cell is below nominal, the lowest being $0.738$ with the estimated alignment at $n_{\mathrm{cal}}=4500$. This is not a contradiction of the theory but an instance of it: the bound of \citet{hur2026} is $1-\alpha - \tfrac{n}{n+2}E_{n/2}(\gamma) - \tfrac{n}{2(n+2)}S_{n/2}(\gamma)$, and a Gaussian mixture on ten principal components of Fashion-MNIST is a misspecified clustering, so $E_n$ is large and the bound is correspondingly loose. The saturated runs hide this, and that is the methodological point: an aggregate coverage over all runs cannot fall when the sets degenerate, so a paper that reports only the aggregate cannot see this failure.
+
+\paragraph{Reference and estimated alignments.} The reference alignment saturates more often than the estimated one, $0.433$ against $0.267$ on MNIST at $n_{\mathrm{cal}}=500$. The reason is mechanical: the estimated alignment is a linear assignment between the classifier's hard labels and the drawn labels, so by construction it maximises their agreement --- measured agreement rises from $0.611$ to $0.708$ on Fashion-MNIST and from $0.767$ to $0.779$ on MNIST --- and a higher agreement means fewer labels the classifier does not support, hence less zero mass and less saturation. The estimated alignment is therefore the milder rule for saturation, which is the opposite of the intuition that misalignment causes the problem; but it is also the harsher rule for coverage on the runs that are informative, where the margin is $0.738$ against $0.779$ at $n_{\mathrm{cal}}=4500$ on the same dataset. That gap is small; the aggregate made it look like $0.79$ against $0.93$ only because the saturated runs cover by construction. The two effects have a common source, the label-space mismatch of Proposition~\ref{prop:tv}, which raises the zero mass when it lands on unsupported labels and lowers the coverage when it lands on supported ones.
+
+\paragraph{An identity for the base score.} Because $s_j = 1$ exactly when $\hat\pi(\sigma(\gamma_j)\mid X_j) = 0$ for this score, the agreement between $N_{\max} \ge n-k+1$ and the saturated indicator is forced by Lemma~\ref{lem:saturation}; what the check establishes is that the tables were computed from the quantile and not from a loose threshold. It held in all $2 \times 2 \times 4 \times 30 = 480$ runs (two datasets, two calibration sizes, four levels, thirty runs). A monotone decrease of the rate in $\alpha$ would follow from any quantile procedure and is therefore not evidence for the lemma either; what Table~\ref{tab:alpha} adds is the shape --- with $z$ fixed by the data the rate is a step function of $\alpha$ --- and the ordering of the four cells, which follows $z$: $0.099$ and $0.075$ on MNIST against $0.156$ and $0.153$ on Fashion-MNIST at $n_{\mathrm{cal}}=500$ and $4500$.
+
+\begin{table}[t]
+\centering
+\small
+\caption{The saturation rate by nominal level, nearest-neighbour score at the reference alignment. Each entry is the fraction of thirty runs that saturate; the threshold $(n-k+1)/n$ equals $0.10$ at $\alpha=0.10$ for both calibration sizes.}
+\label{tab:alpha}
+\begin{tabular}{lcccc}
+\toprule
+$\alpha$ & MNIST, 500 & MNIST, 4500 & Fashion, 500 & Fashion, 4500 \\
+\midrule
+0.05 & 0.800 & 0.633 & 0.967 & 0.900 \\
+0.10 & 0.433 & 0.300 & 0.833 & 0.700 \\
+0.15 & 0.200 & 0.133 & 0.500 & 0.533 \\
+0.25 & 0.033 & 0.000 & 0.100 & 0.100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Gate performance}\label{sec:gate-perf}
+
+Table~\ref{tab:gated} reports the procedure at $\alpha=0.10$ on four datasets: MNIST, Fashion-MNIST, a smaller digits dataset and the UCI Image Segmentation dataset, whose 19-region features and seven classes are tabular rather than pixel data. The base score saturates in 17 to 83 percent of runs on MNIST and Fashion-MNIST, in 30 and 50 percent on digits and in 77 and 90 percent on the UCI data (ten folds by three seeds; $n_{\mathrm{cal}}=500$ unless stated otherwise). With the gate no run saturates. Under the estimated alignment at $n_{\mathrm{cal}}=500$ the average set size falls from 3.97 to 2.80 labels on MNIST and from 5.70 to 2.79 on Fashion-MNIST; on digits it falls from 3.98 to 1.97, and on the UCI data from 5.70 to 2.82. Coverage is close to nominal on MNIST ($0.927$ estimated) and lower on Fashion-MNIST ($0.804$ estimated) and the UCI data ($0.771$ estimated, $0.827$ reference), as the bound of \citet{hur2026} allows for a misspecified mixture; the gate does not, and is not intended to, repair that separate failure. A few test points still receive all labels without saturation (at most $9.9$ percent on the UCI data and $1.4$ percent on digits), because the point is genuinely ambiguous.
+
+\paragraph{Smoothed conformal p-values.} \begin{sloppypar} A natural tie-breaking competitor is the randomized (smoothed) conformal p-value. For a candidate label $c$ with score $s(c,x)$, let $G_c=\#\{j:s_j>s(c,x)\}$ and $E_c=\#\{j:s_j=s(c,x)\}$; the randomized p-value is $p_c=(G_c+U_c(1+E_c))/(n+1)$ with $U_c\sim\text{Unif}(0,1)$, and $c$ is included when $p_c>\alpha$. At $s_{\max}$ this is $p_c=U_c(N_{\max}+1)/(n+1)$, so such a label is included when $U_c>\alpha(n+1)/(N_{\max}+1)$, which has probability $1-\alpha(n+1)/(N_{\max}+1)$ when this is positive; for example at $N_{\max}=78$, $n=500$ and $\alpha=0.10$ it is included with probability about $0.37$, not always. The procedure is valid under exchangeability without a fallback. Table~\ref{tab:gated} reports its mean size and coverage (independent $U_c$ across candidates). No method uniformly dominates: at $\alpha=0.10$ the smoothed p-value gives smaller sets than the gate in all MNIST cells at comparable coverage (estimated 500: $2.37$ against $2.80$; estimated 4500: $1.85$ against $2.22$), whereas the gate is smaller on Fashion-MNIST reference, digits reference and the UCI data. Its coverage is not always close to nominal: it is $0.755$ on UCI estimated and $0.792$ on Fashion-MNIST estimated, comparable to the gate rather than near nominal. We recommend the smoothed p-value when randomization is acceptable and the gate when the output must be deterministic. We do not propose the randomized p-value as the default here for two reasons: the set is random, which is undesirable when the output is consumed by a subsequent clustering step; and with a single uniform $U$ per query point all labels whose scores tie at the maximum enter or leave together, so the correlation between labels is imposed by the randomization rather than determined by the data. The shared-$U$ variant gives nearly the same averages in our runs (mean sizes differ by at most $0.03$ labels), so the choice between the two is immaterial for average size but matters for the joint event that an unsupported label is admitted. The randomized p-value is nevertheless a strong baseline, and we report it rather than omit it.\end{sloppypar}
+
+\paragraph{Randomness of the smoothed p-value sets.} To quantify the cost of randomization we drew two independent arrays of uniform variables for the same test points (estimated alignment, $\alpha=0.10$, thirty runs per cell) and computed the smoothed p-value set twice. The two sets differ for $26.5\%$ of MNIST test points at $n_{\mathrm{cal}}=500$, with mean absolute size difference $0.35$ labels, and for $42.4\%$ of Fashion-MNIST test points (difference $0.56$ labels); at $n_{\mathrm{cal}}=4500$ the proportions are $15.2\%$ and $20.9\%$ (mean differences $0.18$ and $0.28$). When the output must be deterministic the gate is therefore preferable; when randomization is acceptable the smoothed p-value is a valid and sometimes smaller baseline.
+
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.4pt}
+\caption{Saturation-aware conformal clustering at $\alpha=0.10$. $\hat g$ is the mixture fitted on the training sample; the fallback score $-\log\hat g$ is evaluated in log space. \emph{sat} is the fraction of runs saturated (base: calibration count $N_{\max}\ge n-k+1$; gate: none), \emph{size} the average set size, \emph{cov} the coverage. Columns ``fallback'' are the fallback alone; ``smoothed p'' is the randomized conformal p-value with independent $U_c$ per candidate (no saturation notion applies). Gate columns have no saturated run, so their coverage is also the coverage on informative runs.}
+\label{tab:gated}
+\begin{tabular}{lllcccccccccc}
+\toprule
+& & & \multicolumn{2}{c}{base} & \multicolumn{3}{c}{gated (Prop.~\ref{prop:gate})} & \multicolumn{2}{c}{fallback} & \multicolumn{2}{c}{smoothed p} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-8}\cmidrule(lr){9-10}\cmidrule(lr){11-12}
+Dataset & $n_{\mathrm{cal}}$ & Alignment & sat & size & sat & size & cov & size & cov & size & cov \\
+\midrule
+MNIST & 500  & reference & 0.433 & 5.31 & 0.000 & 3.56 & 0.933 & 4.03 & 0.934 & 2.97 & 0.938 \\
+      &      & estimated & 0.267 & 3.97 & 0.000 & 2.80 & 0.927 & 3.38 & 0.926 & 2.37 & 0.928 \\
+      & 4500 & reference & 0.300 & 4.09 & 0.000 & 2.99 & 0.914 & 3.20 & 0.897 & 2.37 & 0.914 \\
+      &      & estimated & 0.167 & 2.98 & 0.000 & 2.22 & 0.907 & 2.43 & 0.888 & 1.85 & 0.907 \\
+Fashion & 500 & reference & 0.833 & 8.71 & 0.000 & 4.10 & 0.870 & 4.15 & 0.869 & 4.75 & 0.864 \\
+        &     & estimated & 0.467 & 5.70 & 0.000 & 2.79 & 0.804 & 3.18 & 0.831 & 2.94 & 0.792 \\
+        & 4500 & reference & 0.700 & 7.61 & 0.000 & 4.06 & 0.859 & 4.06 & 0.854 & 4.52 & 0.856 \\
+        &     & estimated & 0.200 & 3.47 & 0.000 & 2.35 & 0.760 & 2.33 & 0.736 & 2.30 & 0.747 \\
+Digits & 500 & reference & 0.500 & 5.81 & 0.000 & 2.93 & 0.910 & 2.92 & 0.901 & 3.23 & 0.907 \\
+       &     & estimated & 0.300 & 3.98 & 0.000 & 1.97 & 0.876 & 2.04 & 0.872 & 1.98 & 0.874 \\
+UCI Segmentation & 500 & reference & 0.900 & 6.44 & 0.000 & 3.92 & 0.827 & 3.95 & 0.830 & 4.83 & 0.863 \\
+                &     & estimated & 0.767 & 5.70 & 0.000 & 2.82 & 0.771 & 2.95 & 0.790 & 3.10 & 0.755 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Gate versus always-fallback.} The fallback alone never saturates either, and it is a legitimate alternative. The paired differences across the 30 runs per cell support the comparison quantitatively. On MNIST at $n_{\mathrm{cal}}=500$ the gate reduces the average set size by $0.47$ labels at the reference alignment (95\% bootstrap CI $[-0.72,-0.27]$) and by $0.58$ at the estimated alignment ($[-0.83,-0.34]$); at $n_{\mathrm{cal}}=4500$ the differences are $-0.21$ with CI $[-0.50,0.02]$ and $-0.21$ with CI $[-0.50,0.01]$. On Fashion-MNIST at $n_{\mathrm{cal}}=500$ the estimated-alignment difference is $-0.39$ $[-0.56,-0.22]$ but coverage is also lower by $0.027$ $[-0.043,-0.013]$, so this is a size-coverage trade-off rather than a pure advantage; at $n_{\mathrm{cal}}=4500$ the size difference is $0.00$ $[-0.06,0.06]$ at the reference alignment and $+0.02$ $[-0.06,0.09]$ at the estimated one, so the size advantage effectively disappears, while the gate coverage is higher by $0.005$ $[-0.002,0.013]$ and $0.024$ $[0.012,0.036]$ respectively. The value of the gate is that on runs where the nearest-neighbour score is informative it retains the small set of that score, and it calls the fallback only where the base score would have degenerated. The fallback is not uniformly dominated, and on the UCI data its coverage is slightly higher than the gate's. We report both rather than choosing one post hoc.
+
+\paragraph{Additional baseline: support-vector classifier with Platt scaling.} Table~\ref{tab:remedies} shows that a probabilistic classifier such as SVM-Platt does not saturate; it gives a valid alternative when one is free to choose the classifier. The gate addresses the different situation of a pipeline that already produces exact zeros --- nearest-neighbour, decision trees, or count-based naive Bayes --- and cannot be replaced at no cost. At $n_{\mathrm{cal}}=4500$ SVM-Platt has smaller sets than the gate on MNIST estimated ($2.12$ against $2.22$) and on Fashion-MNIST estimated ($2.23$ against $2.35$); at $n_{\mathrm{cal}}=500$ the ordering is mixed. Thus the gate is not a universal efficiency improvement over calibrated probabilistic classifiers; its scope is the zero-probability pipeline, where the only alternatives are smoothing that leaves the kNN ordering unchanged, a randomized p-value, or a different model.
+
+\paragraph{Controlled exchangeability simulation.} \begin{sloppypar} The benchmark experiments measure coverage through an alignment estimated from the true digits, so they test the pipeline rather than Proposition~\ref{prop:gate} in its exact hypothesis. We therefore add a simulation in which the hypothesis holds by construction. There are $K=10$ classes with equal weights and means equally spaced on a circle of radius $1.9$ in $\mathbb{R}^2$, and $X\mid Y=k\sim N(\mu_k,I_2)$; this gives overlapping classes and a nearest-neighbour classifier ($k_n=10$) that frequently assigns probability zero. A training sample of $n_{\mathrm{tr}}=2000$ pairs is drawn once, a $k_n$-nearest-neighbour classifier is fitted to its labels, and a ten-component Gaussian mixture is fitted to its covariates as the fallback $\hat g$. Because the component numbering of a mixture is arbitrary, the components of $\hat g$ are mapped to class labels once by linear assignment (Hungarian algorithm) between its hard component predictions on the training sample and the true training class labels; the mapping uses only training data and is fixed before any calibration or test pair is drawn. We then repeat $R=3000$ times an independent draw of $n_{\mathrm{cal}}=500$ calibration pairs and $n_{\mathrm{test}}=1000$ test pairs from the same known mixture; conditional on the training sample, calibration and query pairs are exactly exchangeable. At $\alpha=0.10$ the base score saturates in $70.5\%$ of the replications (SE $0.8$ percentage points). Table~\ref{tab:sim} gives coverage and set size. The base coverage $0.968$ is inflated by the saturated full sets, as expected. The gate coverage is $0.903$ (SE $0.0004$), the smoothed randomized p-value $0.8999$ (SE $0.0003$, within Monte Carlo error of the target and guaranteed by exact validity to be at least $0.90$ in expectation) and the fixed fallback $0.9004$ (SE $0.0003$); all are at or above the target $0.90$ within standard error. In this design the gate and fallback have similar set sizes ($3.89$ against $3.93$ labels) and the smoothed p-value has $4.09$; the purpose of the simulation is to verify validity under exact exchangeability, not to rank efficiency.\end{sloppypar}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Controlled exchangeability simulation at $\alpha=0.10$: $K=10$ Gaussian classes, two-dimensional covariates, $k_n=10$, $n_{\mathrm{tr}}=2000$, $n_{\mathrm{cal}}=500$, $n_{\mathrm{test}}=1000$, $3000$ independent replications. The fallback mixture $\hat g$ is aligned to class labels by linear assignment on the training sample only. Base saturation rate $0.705$ (SE $0.008$). Standard errors in parentheses are across replications.}
+\label{tab:sim}
+\begin{tabular}{lcc}
+\toprule
+Method & coverage (SE) & mean set size (SE) \\
+\midrule
+Base score $1-\hat\pi$ & 0.968 (0.001) & 8.09 (0.05) \\
+Gate (Proposition~\ref{prop:gate}) & 0.903 (0.0004) & 3.89 (0.005) \\
+Always fallback $-\log\hat g$ & 0.900 (0.0003) & 3.93 (0.003) \\
+Smoothed p-value (independent $U_c$) & 0.900 (0.0003) & 4.09 (0.01) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Level $\alpha=0.05$.} At the stricter level the base score saturates even more often: over both alignments it saturates in $57$ to $80$ percent of runs on MNIST, $67$ to $97$ percent on Fashion-MNIST, $57$ to $77$ percent on digits and $97$ to $100$ percent on the UCI data, while the gate saturates in none (Table~\ref{tab:alpha05}). On MNIST at $n_{\mathrm{cal}}=500$ estimated the set size falls from $8.17$ to $5.39$ with coverage $0.957$; on Fashion-MNIST it falls from $9.21$ to $4.50$ with coverage $0.888$; on the UCI data from $6.81$ to $4.53$ with coverage $0.866$. The same ordering of methods holds at $\alpha=0.05$, and the randomized p-value again has sizes comparable to the gate. Figure~\ref{fig:alpha} plots the base saturation rate against $\alpha$ at $n_{\mathrm{cal}}=500$ for the estimated alignment; the gate rate is zero at every level shown.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.5pt}
+\caption{The gate and the baselines at $\alpha=0.05$ ($n_{\mathrm{cal}}=500$ except rows marked 4500). Format as in Table~\ref{tab:gated}; the randomized p-value column uses independent $U_c$.}
+\label{tab:alpha05}
+\begin{tabular}{lllcccccccc}
+\toprule
+& & & \multicolumn{2}{c}{base} & \multicolumn{2}{c}{gated} & \multicolumn{1}{c}{fallback} & \multicolumn{2}{c}{smoothed p} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){9-10}
+Dataset & $n_{\mathrm{cal}}$ & Alignment & sat & size & size & cov & size & size & cov \\
+\midrule
+MNIST & 500  & reference & 0.800 & 8.42 & 5.97 & 0.963 & 6.22 & 5.37 & 0.966 \\
+      &      & estimated & 0.767 & 8.17 & 5.39 & 0.957 & 5.65 & 4.74 & 0.959 \\
+      & 4500 & reference & 0.633 & 6.90 & 5.27 & 0.954 & 5.20 & 4.41 & 0.953 \\
+      &      & estimated & 0.567 & 6.40 & 4.38 & 0.942 & 4.33 & 3.82 & 0.945 \\
+Fashion & 500 & reference & 0.967 & 9.75 & 5.51 & 0.917 & 5.52 & 7.21 & 0.929 \\
+        &     & estimated & 0.900 & 9.21 & 4.50 & 0.888 & 4.56 & 5.48 & 0.881 \\
+        & 4500 & reference & 0.900 & 9.23 & 5.57 & 0.920 & 5.58 & 6.71 & 0.919 \\
+        &     & estimated & 0.667 & 7.32 & 3.66 & 0.840 & 3.64 & 4.43 & 0.846 \\
+Digits & 500 & reference & 0.767 & 8.03 & 4.22 & 0.941 & 4.28 & 5.50 & 0.947 \\
+       &     & estimated & 0.567 & 6.39 & 3.33 & 0.921 & 3.40 & 3.96 & 0.924 \\
+UCI Segmentation & 500 & reference & 1.000 & 7.00 & 5.35 & 0.887 & 5.35 & 5.80 & 0.927 \\
+                &     & estimated & 0.967 & 6.81 & 4.53 & 0.866 & 4.54 & 4.73 & 0.857 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.76\textwidth]{figures/fig_alpha.pdf}
+\caption{Saturation rate (fraction of runs) against nominal level $\alpha$ for the base score and the gate, estimated alignment, $n_{\mathrm{cal}}=500$, MNIST and Fashion-MNIST. The gate produces no saturated run at any level shown; the MNIST and Fashion-MNIST gate curves coincide at zero and overlap.}
+\label{fig:alpha}
+\end{figure}
+
+\paragraph{Sensitivity to the number of neighbours.} The number of zero-probability labels in a kNN classifier depends on $k_n$. We swept $k_n\in\{5,10,20,31,50,67,100\}$ on MNIST and Fashion-MNIST at $n_{\mathrm{cal}}=500$ and $\alpha=0.10$ (ten folds by three seeds; the default is $k_n=\lfloor\sqrt{n_{\mathrm{tr}}}\rfloor=67$). Under the estimated alignment the base saturation rate on MNIST falls from $0.933$ at $k_n=5$ to $0.200$ at $k_n=100$ (0.267 at the default), and on Fashion-MNIST from $1.000$ to $0.300$ (0.467 at the default); at the reference alignment the ranges are $0.933$ to $0.367$ and $1.000$ to $0.633$. Saturation therefore weakens with larger neighbourhoods but is not an artefact of a single small $k_n$: it is substantial across the whole range, including the default. The gate produces no saturated run at any value of $k_n$, with MNIST estimated size $2.73$--$3.39$ (coverage $0.925$--$0.928$) and Fashion-MNIST estimated size $2.81$--$3.19$ (coverage $0.803$--$0.836$). The rank-based alternatives and the fallback are unaffected in kind by this parameter.
+
+\paragraph{Computational cost.} The gate costs one pass over the calibration points. The fallback reuses the training mixture already fitted for the classifier, so no additional estimation is required. Table~\ref{tab:timing} reports wall-clock times on MNIST at $n_{\mathrm{cal}}=500$ with 1000 test points: the base score takes $0.063$ s, the fallback $0.0013$ s, the gate $0.069$ s, and the weighted conformal clustering of Appendix~\ref{app:wcc} takes about $119$ s per 1000 test points because its implementation refits the mixture once per test point. The gate therefore adds about $9\%$ over the base score, and is three orders of magnitude cheaper than the weighted-per-point implementation.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Wall-clock time per run with 1000 test points, MNIST, $n_{\mathrm{cal}}=500$, one fold and seed (median of seven repetitions, single thread; the shared model fitting is excluded). WCC is the weighted conformal clustering implementation, which refits the mixture for every test point.}
+\label{tab:timing}
+\begin{tabular}{lcc}
+\toprule
+Method & seconds per 1000 test points & relative to base \\
+\midrule
+Base score $1-\hat\pi$ & 0.063 & 1.0 \\
+Fallback $-\log\hat g$ (log space) & 0.0013 & 0.02 \\
+Gate (Proposition~\ref{prop:gate}) & 0.069 & 1.09 \\
+WCC (per-test-point mixture refit) & 119 & $\approx 1.9\times10^{3}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{figures/fig_zhist.pdf}
+\caption{Histogram of the calibration zero mass $z_n$ per run on MNIST (left) and Fashion-MNIST (right) at $n_{\mathrm{cal}}=500$, both alignments and three seeds per fold. The dashed line is the saturation threshold $(n-k+1)/n=0.10$ at $\alpha=0.10$. Runs to the right of the threshold are exactly the saturated runs.}
+\label{fig:zhist}
+\end{figure}
+
+\section{Remedies}\label{sec:remedies}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\caption{Repairs at $\alpha=0.10$. \emph{rate} is the fraction of runs in which the quantile saturates, $\hat q = s_{\max}$; \emph{size} is the average set size over all runs and \emph{cov$^\dagger$} the coverage on the runs that are not saturated. All-$K$ is not tabulated here because it mixes saturation with honest full sets; it is given in the text for the repairs where the distinction matters. The two alignments are reported separately because only the estimated one is available in practice. The $-\log p$ row is the log-posterior fallback of Table~\ref{tab:gated}, evaluated on the training mixture in log space.}
+\label{tab:remedies}
+\begin{tabular}{lllcccccc}
+\toprule
+& & & \multicolumn{3}{c}{MNIST} & \multicolumn{3}{c}{Fashion-MNIST} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Score & Alignment & $n_{\mathrm{cal}}$ & rate & size & cov$^\dagger$ & rate & size & cov$^\dagger$ \\
+\midrule
+$1-\hat\pi$, nearest neighbour & reference & 500  & 0.433 & 5.31 & 0.930 & 0.833 & 8.71 & 0.787 \\
+                               &           & 4500 & 0.300 & 4.09 & 0.910 & 0.700 & 7.61 & 0.779 \\
+                               & estimated & 500  & 0.267 & 3.97 & 0.928 & 0.467 & 5.70 & 0.752 \\
+                               &           & 4500 & 0.167 & 2.98 & 0.909 & 0.200 & 3.47 & 0.738 \\
+GIQ, nearest neighbour         & reference & 500  & 0.433 & 5.13 & 0.925 & 0.833 & 8.70 & 0.778 \\
+                               &           & 4500 & 0.300 & 4.17 & 0.904 & 0.700 & 7.36 & 0.779 \\
+                               & estimated & 500  & 0.267 & 3.81 & 0.924 & 0.467 & 5.48 & 0.749 \\
+                               &           & 4500 & 0.167 & 3.08 & 0.903 & 0.200 & 3.28 & 0.738 \\
+rank-penalised, nearest neighbour & reference & 500 & 0.000 & 5.40 & 0.952 & 0.033 & 6.13 & 0.890 \\
+                                  &          & 4500 & 0.000 & 4.71 & 0.937 & 0.033 & 6.31 & 0.894 \\
+                                  & estimated & 500 & 0.000 & 4.99 & 0.943 & 0.000 & 5.11 & 0.843 \\
+                                  &          & 4500 & 0.000 & 4.78 & 0.933 & 0.000 & 5.07 & 0.838 \\
+$1-\hat\pi$, mixture posterior  & reference & 500  & 0.267 & 4.75 & 0.934 & 0.600 & 7.16 & 0.809 \\
+                                &           & 4500 & 0.300 & 4.52 & 0.897 & 0.467 & 5.77 & 0.748 \\
+$-\log p$, mixture posterior    & reference & 500  & 0.000 & 4.03 & 0.934 & 0.000 & 4.15 & 0.869 \\
+                                &           & 4500 & 0.000 & 3.20 & 0.897 & 0.000 & 4.06 & 0.854 \\
+                                & estimated & 500  & 0.000 & 3.38 & 0.926 & 0.000 & 3.18 & 0.831 \\
+                                &           & 4500 & 0.000 & 2.43 & 0.888 & 0.000 & 2.33 & 0.736 \\
+$1-\hat\pi$, SVM-Platt          & estimated & 500  & 0.000 & 3.22 & 0.933 & 0.000 & 2.98 & 0.823 \\
+                                &           & 4500 & 0.000 & 2.12 & 0.899 & 0.000 & 2.23 & 0.737 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The GIQ score does not repair saturation, although a run-level count of full sets can suggest otherwise: the number of runs whose all-$K$ is exactly one falls from $25$ of $30$ to $3$ of $30$ on Fashion-MNIST at $n_{\mathrm{cal}}=500$. The quantiles determine the outcome, provided saturation is decided by a count. For GIQ the supremum is the cumulative mass computed in floating point, so a run whose sum lands a rounding step from one is saturated while $\hat q$ is not exactly one: comparing $\hat q$ with one misses it, and a tolerance the other way over-counts. Counting instead --- $N_{\max} = \#\{j : \hat\pi(\sigma(\gamma_j)\mid X_j) = 0\}$, which equals the number of scores at the supremum in exact arithmetic, against $n-k+1$ --- gives the same $25$, $21$, $13$ and $9$ runs of thirty at the reference alignment, and the same $14$, $6$, $8$ and $5$ at the estimated one. The two scores saturate in the same runs; the run-level count of full sets differs only because the randomised score lets a handful of test points keep a label out. All-$K$ over the saturated runs is $0.97$ rather than one, the set sizes barely move, and coverage on the runs that are not saturated is $0.778$ against $0.787$ --- not the $0.959$ that an all-$K$ split suggests.
+
+\paragraph{Mixture posterior and numerical stability.} With the one-minus-probability score the trained mixture posterior is saturated in $0.267$ and $0.600$ of runs, as bad as the nearest-neighbour score it was meant to improve. But its probabilities are positive, and the fraction of exactly zero probabilities is $0.001$--$0.013$: the score saturates because $1-p$ rounds to one for every $p$ below about $1.1\times10^{-16}$, not because the posterior is zero. Replacing the score by $-\log p$, which by Corollary~\ref{cor:logp} is a pointwise increasing transform of $1-p$ and therefore gives the same sets in exact arithmetic, removes saturation entirely: the rate is zero in every cell at both alignments, and the all-$K$ that remains, $0.000$--$0.099$, is a set-size characteristic of ambiguous points. For the nearest-neighbour score the same substitution saturates in exactly the same runs as $1-p$ --- $25$ of $30$ on Fashion-MNIST at $n_{\mathrm{cal}}=500$ --- because there the zeros are genuine counts. The contrast is the diagnostic: the repair works only where the saturation was a rounding artefact. The Platt-scaled SVM needs no such repair: it saturates in none of its $240$ runs across both alignments (the estimated alignment alone contributes the $120$ of Table~\ref{tab:remedies}), and its all-$K$ of $0.028$--$0.115$ describes sets of three to four labels at points near a boundary, not a failure.
+
+\paragraph{Rank-penalised score.} The rank-penalised score saturates in at most one run of thirty (rate $0.033$ with the reference alignment on Fashion-MNIST, at both calibration sizes) and not at all in the other cells. The all-$K$ values that remain, $0.034$ and $0.036$, are honest full sets at points that are genuinely ambiguous under $\hat q < s_{\max}$, not saturation --- which is exactly what the two objects were separated for. It pays for the absence of saturation with sets of $4.7$--$6.3$ labels out of ten, against $1.6$--$2.3$ for the non-saturated runs of the simpler score: a run that would have been saturated is replaced by a run whose sets are half full, which is not the same as recovering information. The pair $(\lambda,\kappa)=(0.01,2)$ is fixed and not tuned, so this is one point of a family, not the best available point.
+
+\paragraph{Simulations of \citet{hur2026}.} Table~\ref{tab:scc} runs their two-dimensional simulation at the ten variance levels of their Figure~3 and $400$ seeds, evaluating $500$ test points per run, for both variants of their procedure. The hard-label column reproduces their naive variant: coverage falls from $0.996$ to $0.783$ while the average set stays at $1.0$, which is the naive curve of their Figure~3(a)--(b). The stochastic column reproduces their stochastic construction: coverage holds at $0.89$--$0.90$ across the sweep and the average set grows to $1.40$, which is their stochastic curve. No run saturates in either variant, and this is a statement about the count, not an inference from set size: a Platt-scaled support vector machine assigns every label positive probability, so the number of calibration scores at the supremum is zero in every run and Lemma~\ref{lem:saturation} cannot be met. The all-$K$ values, largest $0.002$ and $0.020$, are honest full sets at points near a boundary between two of the three components --- the correct output there, not a failure. The absence of saturation is what Proposition~\ref{prop:tv} predicts: the zero mass that drives saturation is not there.
+
+\paragraph{Gamma simulation and the number of clusters.} The GaMM simulation of \citet{hur2026} --- three gamma components on positive support, their classifier and their score --- shows the same picture as the Gaussian one: no saturation in any of the four thousand runs (ten variance levels, $400$ seeds per level), under either score. The number of clusters matters, but only through the zero mass. In a ten-dimensional Gaussian mixture with a nearest-neighbour classifier, $n_{\mathrm{cal}}=500$ and thirty runs per value, the mean zero mass is $0.000$ at $K=3$ and $K=5$ and $0.007$ at $K=10$; saturation appears only at $K=10$, in $2$ of $30$ runs, and those two runs carry $z=0.112$ and $z=0.110$, above the threshold, while $z$ is zero in every other run. The average set at $K=10$ is $1.58$ labels against $1.0$. That is what Lemma~\ref{lem:saturation} predicts: the threshold $(n-k+1)/n$ is $\alpha$ whatever $K$ is, so $K$ can act only by changing $z$. With $p=10$ fixed, however, adding components also adds overlap among them, so $K$ changes both the number of labels and their separation; we do not separate the two.
+
+\begin{table}[t]
+\centering
+\small
+\caption{The Gaussian-mixture simulation of \citet{hur2026}, $K=3$, $n=1000$, $400$ seeds per variance, $500$ test points per run. The left-hand columns use hard labels; the right-hand columns use the stochastic labels of their Step~4. \emph{all-$K$} is the mean fraction of test points whose set contains all three labels, which here measures honest full sets rather than saturation. The classifier is a Platt-scaled SVM with an RBF kernel.}
+\label{tab:scc}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{hard labels} & \multicolumn{3}{c}{stochastic labels} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+$\sigma^2$ & cov & size & all-$K$ & cov & size & all-$K$ \\
+\midrule
+0.3 & 0.996 & 1.00 & 0.000 & 0.996 & 1.00 & 0.000 \\
+0.5 & 0.977 & 1.00 & 0.000 & 0.976 & 1.00 & 0.000 \\
+0.7 & 0.948 & 1.00 & 0.000 & 0.947 & 1.00 & 0.000 \\
+0.9 & 0.917 & 1.00 & 0.000 & 0.917 & 1.00 & 0.000 \\
+1.1 & 0.888 & 1.00 & 0.000 & 0.902 & 1.04 & 0.000 \\
+1.3 & 0.861 & 1.00 & 0.000 & 0.898 & 1.11 & 0.001 \\
+1.5 & 0.837 & 1.00 & 0.000 & 0.895 & 1.18 & 0.004 \\
+1.7 & 0.816 & 1.00 & 0.000 & 0.894 & 1.25 & 0.008 \\
+1.9 & 0.799 & 1.01 & 0.002 & 0.891 & 1.33 & 0.014 \\
+2.1 & 0.783 & 1.02 & 0.001 & 0.890 & 1.40 & 0.020 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Diagnostics and recommendations}\label{sec:diagnostics}
+
+Corollary~\ref{cor:diagnostic} turns Lemma~\ref{lem:saturation} into a check that costs one pass over the calibration sample. Before calibrating anything, compute $z_n$, the fraction of calibration points whose drawn label receives probability zero from the classifier. If $z_n \ge (n-k+1)/n$, the calibrated quantile will sit at the maximum and every query point will receive every label; no pointwise monotone transformation of the score will change that, by Corollary~\ref{cor:no-repair}. If $z_n$ is close to but below the threshold, the design is close enough to the threshold that sampling variation across folds can move it into saturation, which is what the spread of Table~\ref{tab:main} across folds shows. Figure~\ref{fig:zhist} plots the distribution of $z_n$ across runs for the two image benchmarks at $n_{\mathrm{cal}}=500$, with the threshold $0.10$ marked; the saturated runs lie entirely to its right by construction, and a non-negligible tail lies to its left.
+
+
+
+
+
+\paragraph{The total-variation term in numbers.} Proposition~\ref{prop:tv} bounds the expected zero mass by the mean total-variation distance between the aligned calibration mixture $\sigma\circ\gamma$ and the classifier $\hat\pi$ on the calibration sample, but its Markov consequence is vacuous at these sample sizes. Corollary~\ref{cor:poibin} gives the exact conditional probability instead. Table~\ref{tab:tv} reports, per cell, the mean total variation, the observed saturation rate and the Poisson-binomial prediction of Corollary~\ref{cor:poibin}. The inequality $z_n\le$ mean TV holds in every cell. The prediction tracks the observed rate closely for the reference alignment: $0.433$ against $0.433$ on MNIST at $n_{\mathrm{cal}}=500$, $0.825$ against $0.833$ on Fashion-MNIST, $0.503$ against $0.500$ on digits and $0.900$ against $0.900$ on the UCI data, all at $\alpha=0.10$; the two largest gaps are $0.016$ on Fashion-MNIST at $n_{\mathrm{cal}}=4500$ and $0.008$ at $n_{\mathrm{cal}}=500$. The closeness is not because every run has a predicted probability near the pooled rate: per run the prediction is almost always near zero or one. Across the $180$ reference runs at $\alpha=0.10$, only $6$ ($3.3\%$) have predicted probability in $(0.05,0.95)$ and $9$ ($5\%$) in $(0.01,0.99)$. Near the threshold the count $\sum_j B_j$ has standard deviation of order $\sqrt{\sum_j z_j(1-z_j)}\approx 7$, small relative to the distance from the threshold for most runs; hence saturation is effectively determined by the calibration covariates $X_1,\dots,X_n$, the fitted mixture and the fixed alignment, not by the stochastic labels. This is why the diagnostic is usable before the stochastic labels are drawn: $z_j$ depends only on the fitted mixture, the classifier and the fixed alignment (for the reference alignment, also on the true calibration labels that define $\sigma$). For the estimated alignment the Poisson-binomial prediction is not exact and is omitted from the table. The TV values, $0.23$ to $0.45$, are between about $2$ and $15$ times the observed coverage deficits (for example $0.430/0.030\approx 14$ on Fashion-MNIST at $500$ reference and $0.250/0.024\approx 10$ on digits estimated). The bound is therefore valid but conservative in magnitude, while the exact conditional calculation removes the looseness of the Markov step.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\caption{Calibration zero mass $z_n$, mean total variation (right side of Proposition~\ref{prop:tv}), observed saturation rate, Poisson-binomial prediction of Corollary~\ref{cor:poibin} (reference alignment only; exact for fixed $\sigma$), gate coverage and deficit from nominal at $\alpha=0.10$.}
+\label{tab:tv}
+\begin{tabular}{lllcccccc}
+\toprule
+Dataset & $n_{\mathrm{cal}}$ & Alignment & $z_n$ & mean TV & observed sat & predicted sat & gate cov & deficit \\
+\midrule
+MNIST & 500 & reference & 0.099 & 0.306 & 0.433 & 0.433 & 0.933 & $-0.033$ \\
+      &     & estimated & 0.080 & 0.291 & 0.267 & -- & 0.927 & $-0.027$ \\
+      & 4500 & reference & 0.075 & 0.235 & 0.300 & 0.300 & 0.914 & $-0.014$ \\
+      &      & estimated & 0.061 & 0.226 & 0.167 & -- & 0.907 & $-0.007$ \\
+Fashion & 500 & reference & 0.156 & 0.430 & 0.833 & 0.825 & 0.870 & 0.030 \\
+        &     & estimated & 0.096 & 0.352 & 0.467 & -- & 0.804 & 0.096 \\
+        & 4500 & reference & 0.153 & 0.398 & 0.700 & 0.684 & 0.859 & 0.041 \\
+        &      & estimated & 0.074 & 0.297 & 0.200 & -- & 0.760 & 0.140 \\
+Digits & 500 & reference & 0.107 & 0.296 & 0.500 & 0.503 & 0.910 & $-0.010$ \\
+       &     & estimated & 0.067 & 0.250 & 0.300 & -- & 0.876 & 0.024 \\
+UCI Segmentation & 500 & reference & 0.333 & 0.450 & 0.900 & 0.900 & 0.827 & 0.073 \\
+                &     & estimated & 0.147 & 0.283 & 0.767 & -- & 0.771 & 0.129 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We recommend five reporting conventions. Report the saturation rate as a proportion of runs with an interval, and decide saturation from the count $N_{\max}$ of calibration scores at the supremum, never from a threshold on $\hat q$ or on all-$K$: a tolerance in either direction misclassifies runs, as Section~\ref{sec:remedies} shows. Report the coverage of the runs that are informative alongside the aggregate; an aggregate over all runs is monotone in the wrong direction, improving as the sets degenerate. Report the zero mass $z_n$: it decides the outcome, it costs nothing, and it is the quantity that Proposition~\ref{prop:tv} connects to the consistency term. Prefer a score whose ordering can move the uninformative tail out of the set: the rank-penalised score does, at a cost in size, while the GIQ score does not, because it saturates under the same condition as the score it replaces. Use the saturation-aware procedure of Section~\ref{sec:gated} (Proposition~\ref{prop:gate}) as the default calibration rule, and report the always-fallback score and a smoothed randomized p-value alongside it as comparators, since the gain of the gate over the fallback is not uniform.
+
+\paragraph{Split-sample estimate of the alignment.} A practical route to alignments for which the guarantees apply is to estimate $\sigma$ on a sample that does not share the calibration draws. For example, apply the fitted calibration mixture $\hat\gamma_{\mathrm{cal}}$ to the training covariates $X_{\mathrm{tr}}$, draw raw labels there, and solve the linear assignment against the classifier's hard labels $f(X_{\mathrm{tr}})$. This alignment uses only training covariates, training labels and independent draws; it does not depend on $\tilde\gamma_j$ of the calibration sample. Corollary~\ref{cor:poibin} then applies exactly, and Corollary~\ref{cor:gate-bound} applies with the consistency and stability terms of the composite soft-label map $\sigma\circ\hat\gamma_{\mathrm{cal}}$, whose stability term also accounts for changes in $\sigma$ when one calibration point is replaced. Table~\ref{tab:pilot} reports this training-split variant at $n_{\mathrm{cal}}=500$ and $\alpha=0.10$; its saturation rates and gate performance are close to the split-sample-free estimated alignment of Table~\ref{tab:gated}. Any alignment computed without the calibration draws $\tilde\gamma_j$ keeps Corollary~\ref{cor:poibin} exact.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Pilot (training-split) alignment estimate at $n_{\mathrm{cal}}=500$, $\alpha=0.10$, ten folds by three seeds. The estimated alignment is computed from raw labels of $\hat\gamma_{\mathrm{cal}}$ on $X_{\mathrm{tr}}$ and classifier hard labels on $X_{\mathrm{tr}}$, using training data only.}
+\label{tab:pilot}
+\begin{tabular}{lccccc}
+\toprule
+Dataset & base sat & base size & gate size & gate cov & gate all-$K$ \\
+\midrule
+MNIST & 0.267 & 4.01 & 2.74 & 0.925 & 0.009 \\
+Fashion & 0.400 & 5.20 & 2.83 & 0.807 & 0.001 \\
+Digits & 0.300 & 3.99 & 2.04 & 0.878 & 0.000 \\
+UCI Segmentation & 0.733 & 5.51 & 2.49 & 0.764 & 0.018 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\section{Limitations}\label{sec:limitations}
+
+Ten folds, four datasets, two alignments: MNIST, Fashion-MNIST, a smaller digits dataset (1797 points, ten principal components) and the UCI Image Segmentation dataset (2310 rows, 19 tabular features, seven classes), on which the main design is replicated in Section~\ref{sec:gate-perf}. Fashion-MNIST is represented by principal components, so the datasets differ in representation as well as in content, and the coverage shortfall on Fashion-MNIST is confounded with that choice. The Clopper--Pearson intervals treat the thirty runs as exchangeable draws, which they are not, since the folds share data; a cluster bootstrap on folds gives intervals that are $0.05$ narrower on average in these cells and does not change any conclusion, but with ten folds neither interval should be read too finely. Coverage is measured through an alignment estimated on the same fold, so it checks the pipeline rather than a theorem. The rank-penalised score uses fixed $(\lambda,\kappa)$ rather than a tuned value. The weighted construction is evaluated at $n_{\mathrm{cal}}=500$ (thirty runs) and at $n_{\mathrm{cal}}=4500$ (ten folds, fifty test points per run at the floor $10^{-6}$ and twenty at the two larger floors), because the implementation refits the mixture once per test point. The number of clusters $K$ is ten on MNIST, Fashion-MNIST and digits, and seven on the UCI Image Segmentation data; two real values of $K$ are therefore covered. Its role is examined further on synthetic ten-dimensional mixtures with $K=3,5,10$ in Section~\ref{sec:remedies}, and the $p=50$ Gaussian simulation of \citet{hur2026} is left to future work. The gate uses the negative log posterior of the trained mixture as its fallback; alternative fallbacks that reorder the scores are possible and are not compared here. Corollary~\ref{cor:poibin} requires an alignment computed without the calibration draws; the estimated alignment computed from those draws is not covered by that exact statement. A split-sample alignment computed without the calibration draws is given in Section~\ref{sec:diagnostics} and Table~\ref{tab:pilot}: Corollary~\ref{cor:poibin} applies to it exactly, and Corollary~\ref{cor:gate-bound} applies with the consistency and stability terms of the composite soft-label map $\sigma\circ\hat\gamma_{\mathrm{cal}}$, whose stability term accounts for changes in $\sigma$ when one calibration point is replaced. The fixed-alignment requirement and the treatment of the classifier as a fixed map are inherited from the proof of \citet{hur2026}, which does not explicitly handle the data-dependent alignment of Step~5; the exchangeability statement of Proposition~\ref{prop:gate} is likewise stated for fixed trained objects and exchangeable pairs. Lemma~\ref{lem:saturation} and Proposition~\ref{prop:weighted} make a prediction for each of these: what decides saturation is the mass sitting at the maximum --- the zero mass for the unweighted score, the weighted mass at $s_{\max}$ for the weighted one --- so $K$ and the weights act on the sets through that mass.
+
+\appendix
+\section{Weighted conformal clustering}\label{app:wcc}
+
+\paragraph{Weighted conformal clustering.} \citet{nath2026} build on weighted conformal prediction under covariate shift \citep{tibshirani2019}: the calibration quantile becomes a weighted one, with a weight for each (calibration point, candidate label). By Proposition~\ref{prop:weighted} saturation is decided candidate by candidate. We evaluate the decomposition at $n_{\mathrm{cal}}=500$ (thirty runs, fifty test points each) and at $n_{\mathrm{cal}}=4500$, the size used in the published MNIST experiment (ten folds; fifty test points per run at the floor $10^{-6}$, twenty per run at the two larger floors). Saturation occurs in every run and is always of one kind: the weighted quantile is $+\infty$ because the test-point weight alone exceeds $\alpha$, never $s_{\max}$ because of calibration mass at the maximum. At $n_{\mathrm{cal}}=500$ the average set has $2.1$ labels, of which $1.34$ --- $62$ to $64\%$ --- are admitted unconditionally; at $n_{\mathrm{cal}}=4500$ the set is $1.93$ labels on MNIST and $1.89$ on Fashion-MNIST, of which $1.00$ and $1.02$ are, that is $52$ to $54\%$. Nine times more calibration data lowers the share but does not remove it. The mechanism is the ratio $\hat\pi(c\mid x)/\hat\gamma_c(x)$ when the cluster probability $\hat\gamma_c(x)$ is near zero; the floor $10^{-6}$ only bounds that ratio, so a candidate whose cluster probability sits near the floor yields an enormous weight and an infinite quantile. Raising the floor confirms it. At $10^{-4}$ the share falls to $35\%$ and $41\%$ with sets of $1.47$ and $1.51$ labels; at $10^{-2}$ it is zero and the sets are singletons, with coverage $0.810$ on MNIST and $0.605$ on Fashion-MNIST, against $0.848$ and $0.664$ at $10^{-6}$. A larger floor reduces set size at the cost of lower coverage.
+
+This is a decomposition of where the set comes from, not a proposal to remove labels: weighted conformal prediction requires a label with a large test weight to be admitted, and the labels we count are there for exactly that reason. What the decomposition shows is that on this pipeline the admitted labels are not a rare safeguard. At $n_{\mathrm{cal}}=500$, over thirty runs and $1{,}500$ test points per dataset, removing those labels would lower coverage from $0.897$ to $0.716$ on MNIST and from $0.715$ to $0.430$ on Fashion-MNIST, so coverage depends on them for a substantial share of points. The large weight is the same label-space mismatch that Proposition~\ref{prop:tv} describes, in its other form: $\hat\pi(c\mid x)$ is large while the calibration mixture puts almost no mass on $c$, which is a zero mass seen from the classifier's side rather than from the mixture's. The two constructions therefore fail on the same quantity, one by saturating the quantile and the other by inflating the weight.
+
+
+\section*{Statements and Declarations}
+
+\paragraph{Funding.} The authors received no specific funding for this work.
+
+\paragraph{Competing interests.} The authors declare that they have no competing financial or non-financial interests.
+
+\paragraph{Ethics approval.} Not applicable: public benchmark data.
+
+\paragraph{Author contributions.} H.S.H. designed the study, implemented the experiments and wrote the manuscript. U.W. and F.A. verified the derivations, checked the tables against the run records and revised the manuscript. All authors read and approved the final version.
+
+\paragraph{Data availability.} MNIST and Fashion-MNIST are public; the MNIST embedding is the one released with \citet{nath2026}. The digits dataset is from scikit-learn \texttt{load\_digits}; the UCI Image Segmentation dataset is from the UCI Machine Learning Repository (\url{https://archive.ics.uci.edu/dataset/50/image+segmentation}).
+
+\paragraph{Code availability.} Version 2.0.0 of the analysis scripts and the cached run tables that produce every table in this paper is archived at Zenodo under the concept DOI \href{https://doi.org/10.5281/zenodo.25047067}{10.5281/zenodo.25047067}, and mirrored at \url{https://github.com/cherychey/conformal-vacuity}.
+
+\begin{thebibliography}{99}
+\bibitem[Angelopoulos and Bates(2023)]{angelopoulos2023} A. N. Angelopoulos and S. Bates. A gentle introduction to conformal prediction and distribution-free uncertainty quantification. arXiv:2107.07511, 2023; published as Conformal prediction: a gentle introduction, \emph{Foundations and Trends in Machine Learning}, 16(4):494--591, 2023.
+\bibitem[Angelopoulos et al.(2021)]{angelopoulos2021} A. N. Angelopoulos, S. Bates, J. Malik and M. I. Jordan. Uncertainty sets for image classifiers using conformal prediction. In \emph{International Conference on Learning Representations} (ICLR), 2021.
+\bibitem[Barber et al.(2023)]{barber2023} R. F. Barber, E. J. Cand\`es, A. Ramdas and R. J. Tibshirani. Conformal prediction beyond exchangeability. \emph{Annals of Statistics}, 51(2):816--845, 2023.
+\bibitem[Einbinder et al.(2024)]{einbinder2024} B.-S. Einbinder, S. Feldman, S. Bates, A. N. Angelopoulos, A. Gendler and Y. Romano. Label noise robustness of conformal prediction. \emph{Journal of Machine Learning Research}, 25(328):1--66, 2024. arXiv:2209.14295.
+\bibitem[Hur et al.(2026)]{hur2026} Y. Hur, A. Nath and G. Allen. Inference for clustering: conformal sets for cluster labels. arXiv:2604.03488v2, 2026.
+\bibitem[Lei et al.(2013)]{lei2013} J. Lei, J. Robins and L. Wasserman. Distribution-free prediction sets. \emph{Journal of the American Statistical Association}, 108(501):278--287, 2013.
+\bibitem[Liang et al.(2025)]{liang2025} R. Liang, W. Zhu and R. F. Barber. Conformal prediction after data-dependent model selection. arXiv:2408.07066, 2025.
+\bibitem[Nath et al.(2026)]{nath2026} A. Nath, Y. Hur and G. I. Allen. Weighted conformal clustering. NeurIPS 2026. arXiv:2606.00436.
+\bibitem[Nouretdinov et al.(2020)]{nouretdinov2020} I. Nouretdinov, J. Gammerman, M. Fontana and D. Rehal. Multi-level conformal clustering: a distribution-free technique for clustering and anomaly detection. \emph{Neurocomputing}, 397:279--291, 2020.
+\bibitem[Romano et al.(2020)]{romano2020} Y. Romano, M. Sesia and E. Cand\`es. Classification with valid and adaptive coverage. In \emph{Advances in Neural Information Processing Systems} (NeurIPS), volume 33, 2020.
+\bibitem[Sadinle et al.(2019)]{sadinle2019} M. Sadinle, J. Lei and L. Wasserman. Least ambiguous set-valued classifiers with bounded error levels. \emph{Journal of the American Statistical Association}, 114(525):223--234, 2019.
+\bibitem[Sesia et al.(2025)]{sesia2025} M. Sesia, Y. X. R. Wang and X. Tong. Adaptive conformal classification with noisy labels. \emph{Journal of the Royal Statistical Society: Series B}, 87(3):796--815, 2025.
+\bibitem[Tibshirani et al.(2019)]{tibshirani2019} R. J. Tibshirani, R. F. Barber, E. Cand\`es and A. Ramdas. Conformal prediction under covariate shift. In \emph{Advances in Neural Information Processing Systems} (NeurIPS), volume 32, 2019.
+\bibitem[Vovk et al.(2005)]{vovk2005} V. Vovk, A. Gammerman and G. Shafer. \emph{Algorithmic Learning in a Random World}. Springer, 2005.
+\bibitem[Wade and Ghahramani(2018)]{wade2018} S. Wade and Z. Ghahramani. Bayesian cluster analysis: point estimation and credible balls (with discussion). \emph{Bayesian Analysis}, 13(2):559--626, 2018.
+\bibitem[Yang and Kuchibhotla(2025)]{yang2025} Y. Yang and A. K. Kuchibhotla. Selection and aggregation of conformal prediction sets. \emph{Journal of the American Statistical Association}, 120(549):435--447, 2025.
+\end{thebibliography}
+
+\end{document}
