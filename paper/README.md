@@ -1,4 +1,4 @@
-# v2.0.0 manuscript and analysis: script-to-result map
+# v2.0.1 manuscript and analysis: script-to-result map
 
 This folder contains the manuscript, figures, analysis scripts and cached run tables for
 *Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets*.

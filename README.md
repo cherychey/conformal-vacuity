@@ -1,10 +1,11 @@
 # Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets
 
-Code, cached run tables and manuscript for the paper of the same title (version 2.0.0).
+Code, cached run tables and manuscript for the paper of the same title (version 2.0.1).
 
 ## Versions
 
-- **v2.0.0 (current)**: everything in `paper/`: manuscript, figures, analysis scripts, cached run tables, and the script-to-result map in `paper/README.md`.
+- **v2.0.1 (current)**: everything in `paper/`: manuscript, figures, analysis scripts, cached run tables, and the script-to-result map in `paper/README.md`.
+- **v2.0.0**: archived previous release of the v2 package; v2.0.1 only updates the manuscript version string and tidies the documentation.
 - **v1.0.0 (legacy)**: the original submission under the title "Vacuous Prediction Sets in Conformal Clustering: When the Conformity Score Saturates". Its files remain in `scripts/` and `results/` for the historical record and are not used by the v2 tables.
 
 ## Repository layout
@@ -66,7 +67,7 @@ See `paper/README.md` for the complete manuscript-item-to-script mapping and whi
 
 If you use this code or data, cite the manuscript and the archived release:
 
-> Husty Serviana Husain, Utari Wijayanti and Fitriani Agustina. *Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets.* Manuscript, 2026. Code and data: concept DOI [10.5281/zenodo.25047067](https://doi.org/10.5281/zenodo.25047067), version 2.0.0. Version 1.0.0: DOI 10.5281/zenodo.25047068.
+> Husty Serviana Husain, Utari Wijayanti and Fitriani Agustina. *Saturation-Aware Conformal Clustering: Diagnosing and Avoiding Vacuous Prediction Sets.* Manuscript, 2026. Code and data: concept DOI [10.5281/zenodo.25047067](https://doi.org/10.5281/zenodo.25047067), version 2.0.1. Version 1.0.0: DOI 10.5281/zenodo.25047068.
 
 ## Licence
 

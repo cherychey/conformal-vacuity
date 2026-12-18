@@ -26,3 +26,6 @@ data/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Local upstream dependency (not redistributed)
+paper/wcc_repo/
